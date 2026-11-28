@@ -205,7 +205,7 @@ defmodule AgoraBroker.RoomTest do
     hidden = listener(room, client(false, canvas, "other"))
     assert_receive {:frame, ^peer, %{"type" => "init_items"}}
     assert_receive {:frame, ^hidden, %{"type" => "init_items"}}
-    event = %{"type" => "runtime_execute", "action" => "agent", "message" => "코드를 작성해줘", "consent_version" => "agent-local-v3", "options" => %{"provider" => "local", "model" => "qwen2.5:1.5b"}, "request_id" => "agent-1", "wait" => true}
+    event = %{"type" => "runtime_execute", "action" => "agent", "message" => "코드를 작성해줘", "consent_version" => "agent-local-v3", "options" => %{"provider" => "local", "model" => "gemma4:12b"}, "request_id" => "agent-1", "wait" => true}
     :ok = Room.submit(room, self(), event)
     assert_receive {:query, input}
     assert input["identity"]["user_id"] == 7
@@ -286,7 +286,7 @@ defmodule AgoraBroker.RoomTest do
 
     event = %{"type" => "runtime_execute", "action" => "agent", "operation" => "run",
       "message" => "test", "consent_version" => "agent-local-v3", "request_id" => "local-run",
-      "options" => %{"provider" => "local", "model" => "qwen2.5:1.5b"}}
+      "options" => %{"provider" => "local", "model" => "gemma4:12b"}}
 
     assert {:error, "RUNTIME_REQUEST_INVALID"} = Room.submit(room, self(), Map.put(event, "consent_version", "agent-adult-v3"))
     assert {:error, "RUNTIME_REQUEST_INVALID"} = Room.submit(room, self(), put_in(event, ["options", "provider"], "anthropic"))

@@ -502,7 +502,7 @@ defmodule AgoraBroker.Room do
   defp agent_options_valid?(options) when is_map(options) do
     Enum.all?(options, fn
       {"provider", value} -> value == "local"
-      {"model", value} -> value in ["", "qwen2.5:1.5b"]
+      {"model", value} -> value in ["", "qwen2.5:1.5b", "gemma4:12b"]
       {"reasoning_effort", value} -> value in ["low", "high", "max"]
       {"max_tokens", value} -> is_integer(value) and value in 512..32768
       {"max_steps", value} -> is_integer(value) and value in 1..12
