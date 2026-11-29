@@ -35,7 +35,7 @@ no-dtls
 no-tcp-relay
 no-multicast-peers
 denied-peer-ip=0.0.0.0-255.255.255.255
-allowed-peer-ip=10.42.0.2
+allowed-peer-ip=10.42.0.3
 user-quota=64
 total-quota=512
 max-bps=10000000

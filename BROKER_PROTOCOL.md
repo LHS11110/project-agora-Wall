@@ -92,7 +92,7 @@ RTC는 `canvas_protocol: 2`, `canvas_transport: "broker-v1"` 및 캔버스 소�
 `canvas_relay`는 `cursor`, `laser`, `editor_presence`만 중계하며 저장 큐를 통과하지 않습니다.
 발신자 정보는 인증된 소켓에서 만들고 같은 Room의 현재 참여자에게만 전달합니다.
 호스트 메시지, 이전 `host_item_batch`, `crud_batch` 저장 경로는 브라우저에서 사용할 수 없습니다.
-`rtc_signal`은 통화 연결 협상 전용입니다. 이전 버전 탭은 한 번 새로고침해야 합니다.
+`sfu_signal`은 브로커 SFU와의 통화 연결 협상 전용입니다. 이전 P2P용 `rtc_signal`은 거부되므로 이전 버전 탭은 한 번 새로고침해야 합니다.
 
 인증 만료·캔버스 소켓 종료·설정 변경 등 예상된 소켓 종료는 이유를 보존한 shutdown으로 처리하며 비정상 GenServer 오류로 기록하지 않습니다.
 
@@ -145,17 +145,38 @@ member normally. Genuine voice membership or screen-share transitions (`voice_jo
 `voice_leave`, `screen_share_start`, `screen_share_stop`) also emit
 `{type:"voice_notice",event:string,peer_id:string}` exclusively to other peers
 currently marked `voice_active: true`.
-Audio travels over WebRTC between opted-in users; existing `rtc_signal` forwards
-SDP/ICE to the specified room member. Canvas documents continue through the broker.
+Call media goes through the broker's built-in SFU (`AgoraBroker.Sfu`, Elixir WebRTC),
+never directly between browsers. Canvas documents continue through the broker.
 
 **Call channels.** `voice_state` may carry `channel` (`[A-Za-z0-9_-]{1,96}`, normally
 a canvas channel item id); a missing or invalid value means `"general"`, so older
 clients stay in the default channel. The broker echoes `channel` in `voice_state`,
-exposes it as `voice_channel` in `rtc_peers`/`rtc_peer_joined`, sends `voice_notice`
-(now including `channel`) only to voice-active peers in that channel, and forwards
-`rtc_signal` only between peers in the same channel. Moving channels while active
-emits `voice_leave` to the old channel and `voice_join` to the new one. The broker
-does not read canvas items, so channel item permissions are not enforced for calls.
+exposes it as `voice_channel` in `rtc_peers`/`rtc_peer_joined`, and sends `voice_notice`
+(now including `channel`) only to voice-active peers in that channel. Non-default
+channels are admitted only after the canvas server confirms `voice_channel_access`;
+committed deletes or permission changes revoke members (`voice_channel_revoked`).
+Moving channels while active emits `voice_leave` to the old channel and `voice_join`
+to the new one.
+
+**SFU signaling.** One `AgoraBroker.SfuRoom` exists per canvas room and call channel.
+An admitted `voice_state` with `active: true` joins the member to that room (idempotent);
+`active: false`, a channel move, revocation and RTC disconnect remove it. The server is
+always the offerer:
+
+- Broker → client: `{type:"sfu_signal", action:"offer", session, description, publish, tracks}`
+  and `{type:"sfu_signal", action:"candidate", session, candidate}`. `publish` maps
+  `voice`/`screen`/`screen_audio` to the mids the client must answer as `sendonly`;
+  `tracks` maps every forwarded mid to `{peer_id, kind}`.
+- Client → broker: `{type:"sfu_signal", session, action:"answer"|"candidate"|"restart", description?|candidate?|rebuild?}`.
+  Only voice-active members may send it, and the SFU drops frames whose `session` or
+  socket is not the member's current one. `restart` requests a server ICE-restart offer,
+  or with `rebuild: true` a new session. Frames are limited to 256 KiB.
+
+Membership changes renegotiate the other members from the server side; screen-share
+start/stop only swaps tracks on reserved slots. The SFU forwards RTP without decoding
+or storing it, maps subscriber PLIs back to the publisher (at most one per track per
+500 ms) and replaces a member's session after an answer timeout (15 s) or a failed
+connection. `rtc_signal` is rejected with `RTC_SIGNAL_INVALID`.
 
 ## VM 관리 작업 (2026-11-12)
 
@@ -177,4 +198,4 @@ VM 관리자가 작업별 필드와 옵션을 최종 검증합니다.
 
 ### RTC media relay configuration
 
-An authenticated, canvas-bound `rtc_peers` response includes `media_relay: {ice_transport_policy: "relay", ice_servers: [{urls, username, credential}], expires_at}`. `expires_at` is Unix seconds. Only the bound RTC connection may request `{"type":"rtc_media_config"}`; the response carries the same `media_relay` shape with renewed credentials. An empty `ice_servers` list means unavailable, never permission to fall back to direct peer media. See `media/README.md`.
+An authenticated, canvas-bound `rtc_peers` response includes `media_relay: {ice_transport_policy: "relay", ice_servers: [{urls, username, credential}], expires_at}`. `expires_at` is Unix seconds. Only the bound RTC connection may request `{"type":"rtc_media_config"}`; the response carries the same `media_relay` shape with renewed credentials. An empty `ice_servers` list means unavailable, never permission to fall back to direct media. The browser leg always uses these TURN/TLS credentials to reach the SFU; see `media/README.md`.

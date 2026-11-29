@@ -12,7 +12,8 @@ defmodule AgoraBroker.MixProject do
         {:bandit, "~> 1.7"},
         {:jason, "~> 1.4"},
         {:gun, "~> 2.7.0"},
-        {:jose, "~> 1.11.12"}
+        {:jose, "~> 1.11.12"},
+        {:ex_webrtc, "~> 0.18.0"}
       ]
     ]
   end

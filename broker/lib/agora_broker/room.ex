@@ -275,40 +275,20 @@ defmodule AgoraBroker.Room do
     end
   end
 
-  defp handle_event(%{rtc: true, peer_id: id} = client, %{"type" => "rtc_signal"} = event, state)
+  # Call media runs through the broker SFU. Only members admitted to a call
+  # channel reach that channel's media room; the SFU checks the session id.
+  defp handle_event(%{rtc: true, peer_id: id} = client, %{"type" => "sfu_signal"} = event, state)
        when is_binary(id) do
-    target = state.peers[event["peer_id"]]
-    action = event["action"]
-    field = if action == "candidate", do: "candidate", else: "description"
-
-    # Calls are negotiated only between peers in the same call channel.
-    same_channel =
-      target != nil &&
-        Map.get(state.sessions[target] || %{}, :voice_channel, @default_voice_channel) ==
-          Map.get(client, :voice_channel, @default_voice_channel)
-
-    if target && target != client.pid && same_channel && action in ["offer", "answer", "candidate"] &&
-         is_map(event[field]) && byte_size(Jason.encode!(event)) <= 262_144 do
-      public = voice_public(client, id)
-
-      deliver(target, %{
-        "type" => "rtc_signal",
-        "action" => action,
-        "from_peer_id" => id,
-        "from_nickname" => public["nickname"],
-        "from_tag_number" => public["tag_number"],
-        "from_groups" => public["groups"],
-        "from_is_admin" => public["is_admin"],
-        field => event[field]
-      })
-
+    if Map.get(client, :voice_active, false) and event["action"] in ["answer", "candidate", "restart"] and
+         is_binary(event["session"]) do
+      AgoraBroker.Sfu.signal(state.key, client.voice_channel, id, client.pid, event)
       {:reply, :ok, state}
     else
       {:reply, {:error, "RTC_SIGNAL_INVALID"}, state}
     end
   end
 
-  # The bound collaboration socket relays canvas data; rtc_signal is reserved
+  # The bound collaboration socket relays canvas data; sfu_signal is reserved
   # for call negotiation. Sender identity and room membership come from auth.
   defp handle_event(
          %{rtc: true, peer_id: id} = client,
@@ -1189,7 +1169,10 @@ defmodule AgoraBroker.Room do
         for {_id, other} <- state.peers,
             do: deliver(other, %{"type" => "rtc_peer_left", "peer_id" => id})
 
-        if was_voice, do: broadcast_voice_notice(state, pid, id, "voice_leave", was_channel)
+        if was_voice do
+          AgoraBroker.Sfu.leave(state.key, was_channel, id)
+          broadcast_voice_notice(state, pid, id, "voice_leave", was_channel)
+        end
 
         state
 
@@ -1252,6 +1235,12 @@ defmodule AgoraBroker.Room do
     }
 
     state = %{state | sessions: Map.put(state.sessions, client.pid, client)}
+
+    if prev_active and (not active or prev_channel != channel),
+      do: AgoraBroker.Sfu.leave(state.key, prev_channel, id)
+
+    # Idempotent: a repeated active state also restores a missing media session.
+    if active, do: AgoraBroker.Sfu.join(state.key, channel, id, client.pid)
 
     for {_id, pid} <- state.peers,
         do:

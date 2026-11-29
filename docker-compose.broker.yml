@@ -30,12 +30,19 @@ services:
       CPP_INTERNAL_API_TOKEN: ${CPP_INTERNAL_API_TOKEN:?Configure the same internal token as BE}
       BROKER_SECRET_KEY_BASE: ${BROKER_SECRET_KEY_BASE:?Run scripts/setup.py}
       BROKER_ALLOWED_ORIGINS: ${BROKER_ALLOWED_ORIGINS:-https://localhost:8443,https://127.0.0.1:8443}
+      # Call media: the SFU listens only on the isolated relay network.
+      SFU_ICE_IP: 10.42.0.3
+      SFU_ICE_PORTS: 50200-50999
     depends_on:
       broker-tls-init:
         condition: service_completed_successfully
     volumes:
       - broker-tls:/run/tls:ro
-    networks: [agora-services]
+    networks:
+      agora-services: {}
+      # Internal-only: the TURN relay (10.42.0.2) may reach nothing but this address.
+      agora-media:
+        ipv4_address: 10.42.0.3
     healthcheck:
       test: [CMD, curl, --fail, --silent, --cacert, /run/tls/ca.pem, --resolve, "${BROKER_TLS_SERVER_NAME:-agora-broker}:4443:127.0.0.1", "https://${BROKER_TLS_SERVER_NAME:-agora-broker}:4443/health"]
       interval: 10s
@@ -78,6 +85,9 @@ networks:
   agora-services:
     external: true
     name: agora-services
+  agora-media:
+    external: true
+    name: agora-media
 volumes:
   broker-tls:
     name: agora-broker-tls

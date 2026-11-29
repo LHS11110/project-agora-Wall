@@ -11,6 +11,8 @@ defmodule AgoraBroker.Application do
       {Phoenix.PubSub, name: AgoraBroker.PubSub},
       {Registry, keys: :unique, name: AgoraBroker.RoomRegistry},
       {DynamicSupervisor, name: AgoraBroker.RoomSupervisor, strategy: :one_for_one},
+      {Registry, keys: :unique, name: AgoraBroker.SfuRegistry},
+      {DynamicSupervisor, name: AgoraBroker.SfuSupervisor, strategy: :one_for_one},
       {Task.Supervisor, name: AgoraBroker.Tasks, max_children: 128},
       AgoraBroker.Endpoint
     ]

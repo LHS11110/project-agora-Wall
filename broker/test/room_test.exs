@@ -552,6 +552,8 @@ defmodule AgoraBroker.RoomTest do
     :ok = Room.submit(room, other, %{"type" => "rtc_join", "canvas_protocol" => 2, "canvas_transport" => "broker-v1", "canvas_connection_id" => connection, "canvas_connection_hash" => proof})
     assert_receive {:frame, ^other, %{"type" => "rtc_peers", "peers" => [%{"peer_id" => ^peer, "voice_active" => true, "voice_muted" => true}]}}
     assert {:error, "RTC_SIGNAL_INVALID"} = Room.submit(room, rtc, %{"type" => "voice_state", "active" => "true", "muted" => false})
+    assert_receive {:frame, ^rtc, %{"type" => "sfu_signal", "action" => "offer", "session" => session}}, 5_000
+    assert {:error, "RTC_SIGNAL_INVALID"} = Room.submit(room, other, %{"type" => "sfu_signal", "action" => "restart", "session" => session})
     :ok = Room.submit(room, rtc, %{"type" => "voice_state", "active" => false, "muted" => true})
     assert_receive {:frame, ^other, %{"type" => "voice_state", "active" => false, "muted" => false}}
     refute_receive {:query, %{"event" => %{"type" => "voice_state"}}}, 20
@@ -874,10 +876,13 @@ defmodule AgoraBroker.RoomTest do
     assert_receive {:frame, ^a, %{"type" => "voice_notice", "event" => "voice_join", "peer_id" => ^c_id, "channel" => "standup"}}
     refute_receive {:frame, ^b, %{"type" => "voice_notice"}}, 30
 
+    # Media is negotiated only with the broker SFU of the member's channel.
+    assert_receive {:frame, ^c, %{"type" => "sfu_signal", "action" => "offer", "tracks" => tracks}}, 5_000
+    assert Enum.any?(tracks, fn {_, t} -> t["peer_id"] == a_id end)
+    refute Enum.any?(tracks, fn {_, t} -> t["peer_id"] == b_id end)
     offer = %{"type" => "rtc_signal", "action" => "offer", "description" => %{"type" => "offer", "sdp" => "v=0"}}
-    :ok = Room.submit(room, a, Map.put(offer, "peer_id", c_id))
-    assert_receive {:frame, ^c, %{"type" => "rtc_signal", "from_peer_id" => ^a_id}}
-    assert {:error, "RTC_SIGNAL_INVALID"} = Room.submit(room, a, Map.put(offer, "peer_id", b_id))
+    assert {:error, "RTC_SIGNAL_INVALID"} = Room.submit(room, a, Map.put(offer, "peer_id", c_id))
+    refute_receive {:frame, ^c, %{"type" => "rtc_signal"}}, 30
 
     # Moving channels: the old channel hears a leave and the new one a join.
     :ok = Room.submit(room, c, %{"type" => "voice_state", "active" => true, "muted" => false, "channel" => "general"})

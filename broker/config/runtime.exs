@@ -13,6 +13,33 @@ if config_env() != :test do
     do: raise("MEDIA_RELAY_URLS must be a non-empty list of TLS TURN URLs")
   config :agora_broker, :media_relay, %{secret: relay_secret, urls: relay_urls}
 
+  # The SFU gathers host candidates only on the isolated media network that
+  # the TURN relay may reach; browsers never see any other broker address.
+  sfu_ip =
+    case System.get_env("SFU_ICE_IP", "") do
+      "" ->
+        nil
+
+      value ->
+        case :inet.parse_ipv4strict_address(String.to_charlist(value)) do
+          {:ok, ip} -> ip
+          _ -> raise("SFU_ICE_IP must be an IPv4 address")
+        end
+    end
+
+  sfu_ports =
+    case Regex.run(~r/\A(\d{4,5})-(\d{4,5})\z/, System.get_env("SFU_ICE_PORTS", "")) do
+      [_, low, high] ->
+        {low, high} = {String.to_integer(low), String.to_integer(high)}
+        if low < 1024 or high > 65535 or low > high, do: raise("SFU_ICE_PORTS must be a valid port range")
+        low..high
+
+      nil ->
+        nil
+    end
+
+  config :agora_broker, :sfu, %{ice_ip: sfu_ip, ice_ports: sfu_ports}
+
   token = required.("CPP_INTERNAL_API_TOKEN")
 
   if not Regex.match?(~r/^[\x21-\x7E]+$/, token),
