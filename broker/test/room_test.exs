@@ -840,6 +840,31 @@ defmodule AgoraBroker.RoomTest do
     send(canvas_peer, :stop)
   end
 
+  test "revocation closes only the named login session, or every session but the kept one", %{
+    room: room,
+    canvas: canvas
+  } do
+    in_session = fn id -> update_in(client(false, canvas).identity, &Map.put(&1, "session_id", id)) end
+    phone = listener(room, in_session.("phone"))
+    laptop = listener(room, in_session.("laptop"))
+    stranger = in_session.("phone")
+    other_user = listener(room, put_in(stranger.identity["user_id"], 8))
+    for pid <- [phone, laptop, other_user], do: assert_receive({:frame, ^pid, %{"type" => "init_items"}})
+
+    Room.control(nil, %{"session_id" => "phone", "user_id" => 7}, nil)
+    assert_receive {:frame, ^phone, %{"type" => "server_reconnect", "reason" => "access_revoked"}}, 500
+    refute_receive {:frame, ^laptop, %{"type" => "server_reconnect"}}, 100
+    refute_receive {:frame, ^other_user, %{"type" => "server_reconnect"}}, 50
+
+    # Password change from the laptop: every other session of the user re-authenticates.
+    Room.control(nil, %{"user_id" => 7, "keep_session_id" => "laptop"}, nil)
+    assert_receive {:frame, ^phone, %{"type" => "server_reconnect"}}, 500
+    refute_receive {:frame, ^laptop, %{"type" => "server_reconnect"}}, 100
+    refute_receive {:frame, ^other_user, %{"type" => "server_reconnect"}}, 50
+
+    for pid <- [phone, laptop, other_user], do: send(pid, :stop)
+  end
+
   test "call channels scope voice notices and signaling to peers in the same channel", %{
     room: room,
     canvas: canvas

@@ -29,6 +29,13 @@ defmodule AgoraBroker.Room do
   def join(room, pid, state), do: GenServer.call(room, {:join, pid, state})
   def leave(room, pid), do: GenServer.cast(room, {:leave, pid})
 
+  # Extends a live session with a freshly issued token instead of forcing a reconnect.
+  def reauth(room, pid, principal, expiry) do
+    GenServer.call(room, {:reauth, pid, principal, expiry})
+  catch
+    :exit, _ -> {:error, "AUTH_REFRESH_REJECTED"}
+  end
+
   def submit(room, pid, event) do
     GenServer.call(room, {:event, pid, event}, 10_000)
   catch
@@ -95,6 +102,21 @@ defmodule AgoraBroker.Room do
       join_client(pid, client, from, state)
     else
       {:reply, {:error, "CANVAS_ROUTE_MISMATCH"}, state}
+    end
+  end
+
+  def handle_call({:reauth, pid, principal, expiry}, _, state) do
+    identity = state.sessions[pid] && state.sessions[pid].identity
+
+    # The token must name the same member, login session and ACL revision this socket holds;
+    # anything else (settings changed, different member) falls back to a full reconnect.
+    if identity != nil and
+         Enum.all?(~w(canvas_id nickname tag_number settings_revision session_id), &(principal[&1] == identity[&1])) and
+         principal["scope"] == (identity["scope"] || "canvas") and
+         expiry > Map.get(identity, "expires_at", 0) do
+      {:reply, :ok, put_in(state.sessions[pid].identity["expires_at"], expiry)}
+    else
+      {:reply, {:error, "AUTH_REFRESH_REJECTED"}, state}
     end
   end
 
@@ -596,8 +618,7 @@ defmodule AgoraBroker.Room do
   def handle_cast({:leave, pid}, state), do: {:noreply, remove(pid, state)}
 
   def handle_cast({:control, command}, state) do
-    for {pid, client} <- state.sessions,
-        is_nil(command["user_id"]) or command["user_id"] == client.identity["user_id"] do
+    for {pid, client} <- state.sessions, revoked?(client.identity, command) do
       deliver(pid, %{
         "type" => "server_reconnect",
         "reason" => "access_revoked",
@@ -1403,6 +1424,13 @@ defmodule AgoraBroker.Room do
         acc
       end
     end)
+  end
+
+  # Spring names a user, a login session, or a user minus the session that made the change.
+  defp revoked?(identity, command) do
+    (is_nil(command["user_id"]) or command["user_id"] == identity["user_id"]) and
+      (is_nil(command["session_id"]) or command["session_id"] == identity["session_id"]) and
+      (is_nil(command["keep_session_id"]) or command["keep_session_id"] != identity["session_id"])
   end
 
   defp voice_public(client, id) do

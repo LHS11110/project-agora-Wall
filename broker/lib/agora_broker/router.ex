@@ -22,9 +22,14 @@ defmodule AgoraBroker.Router do
         end
       user_id = conn.body_params["user_id"]
 
+      session_id = conn.body_params["session_id"]
+      keep_session_id = conn.body_params["keep_session_id"]
+
       if (is_nil(id) or (is_integer(id) and id > 0)) and
            (is_nil(scope) or scope in ["canvas", "workspace"]) and
-           (is_nil(user_id) or (is_integer(user_id) and user_id > 0)) do
+           (is_nil(user_id) or (is_integer(user_id) and user_id > 0)) and
+           session_ref?(session_id) and session_ref?(keep_session_id) and
+           not (is_nil(user_id) and is_nil(session_id) and not is_nil(keep_session_id)) do
         AgoraBroker.Room.control(id, conn.body_params, scope)
         send_resp(conn, 202, "accepted")
       else
@@ -61,4 +66,7 @@ defmodule AgoraBroker.Router do
   match _ do
     send_resp(conn, 404, "not found")
   end
+
+  defp session_ref?(nil), do: true
+  defp session_ref?(id), do: is_binary(id) and byte_size(id) in 1..128
 end

@@ -34,15 +34,20 @@ defmodule AgoraBroker.Auth do
          hash when is_binary(hash) and byte_size(hash) == 64 <- claims["serverHash"],
          expected =
            :crypto.hash(:sha256, host <> ":" <> to_string(port)) |> Base.encode16(case: :lower),
-         true <- Plug.Crypto.secure_compare(hash, expected) do
+         true <- Plug.Crypto.secure_compare(hash, expected),
+         {:ok, session_id} <- auth_session(claims["authSessionId"]) do
+      # Sockets live until the token expires and renew it in place (`auth_refresh`).
+      # Revocation is pushed: settings changes from C++, login-session and account
+      # revocation from Spring through `/internal/disconnect`.
       {:ok,
        %{
          "canvas_id" => canvas_id,
          "scope" => scope,
          "nickname" => nickname,
          "tag_number" => tag,
-         "settings_revision" => revision
-       }, min(exp, now + 300)}
+         "settings_revision" => revision,
+         "session_id" => session_id
+       }, exp}
     else
       _ -> {:error, :unauthorized}
     end
@@ -53,6 +58,11 @@ defmodule AgoraBroker.Auth do
   end
 
   def verify(_, _, _, _, _), do: {:error, :unauthorized}
+  # The login session behind the token; bots and older tokens have none.
+  defp auth_session(nil), do: {:ok, nil}
+  defp auth_session(id) when is_binary(id) and byte_size(id) in 1..128, do: {:ok, id}
+  defp auth_session(_), do: :error
+
   defp valid_time?(nil, _), do: true
   defp valid_time?(time, now), do: is_integer(time) and time <= now
 

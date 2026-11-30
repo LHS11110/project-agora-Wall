@@ -17,12 +17,24 @@ defmodule AgoraBroker.AuthTest do
   end
 
   test "valid HS256 token binds canvas, server, IP and original identity" do
-    assert {:ok, identity, expiry} =
-             Auth.verify(JwtFixture.sign(JwtFixture.claims()), 1, "::ffff:127.0.0.1", 8002)
+    claims = JwtFixture.claims()
+    assert {:ok, identity, expiry} = Auth.verify(JwtFixture.sign(claims), 1, "::ffff:127.0.0.1", 8002)
 
     assert identity["canvas_id"] == 1
     assert identity["nickname"] == "tester"
-    assert expiry <= System.system_time(:second) + 300
+    assert identity["session_id"] == nil
+    # The socket lives as long as its token; revocation is pushed instead of polled.
+    assert expiry == claims["exp"]
+  end
+
+  test "carries the login session behind the token and rejects malformed session ids" do
+    claims = Map.put(JwtFixture.claims(), "authSessionId", "session-1")
+    assert {:ok, %{"session_id" => "session-1"}, _} = Auth.verify(JwtFixture.sign(claims), 1, "127.0.0.1", 8002)
+
+    for bad <- [123, "", String.duplicate("s", 129)] do
+      token = JwtFixture.sign(Map.put(claims, "authSessionId", bad))
+      assert Auth.verify(token, 1, "127.0.0.1", 8002) == {:error, :unauthorized}
+    end
   end
 
   test "rejects wrong signatures, algorithms, expired and missing claims" do

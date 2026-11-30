@@ -33,6 +33,15 @@ defmodule AgoraBroker.TestBackend do
   def query(input) do
     if pid = Application.get_env(:agora_broker, :test_observer), do: send(pid, {:query, input})
 
+    if input["event"]["type"] == "canvas_sync" do
+      # The initial snapshot every new socket requests, answered as the C++ server does.
+      {:ok,
+       %{
+         "route" => input["route"],
+         "response" => %{"type" => "canvas_snapshot", "ok" => true, "items" => %{}, "request_id" => input["event"]["request_id"]},
+         "broadcasts" => []
+       }}
+    else
     if input["event"]["type"] == "voice_channel_access" do
       channel = input["event"]["channel"]
       allowed = channel in Application.get_env(:agora_broker, :test_voice_channels, ["standup"])
@@ -71,6 +80,7 @@ defmodule AgoraBroker.TestBackend do
          },
          "broadcasts" => [%{"event" => %{"type" => "test_broadcast"}, "permission" => ["group"]}]
        }}
+    end
     end
     end
   end

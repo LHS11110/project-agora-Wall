@@ -52,6 +52,7 @@ defmodule AgoraBroker.Socket do
                      "scope" => scope,
                      "client_ip" => client_ip,
                      "connection_id" => route["connection_id"],
+                     "session_id" => principal["session_id"],
                      "expires_at" => expiry
                    })),
                  response: response,
@@ -150,6 +151,9 @@ defmodule AgoraBroker.Socket do
 
       true ->
         case Jason.decode(text) do
+          {:ok, %{"type" => "auth_refresh"} = event} ->
+            refresh_auth(event["token"], state)
+
           {:ok, event} when is_map(event) ->
             case Room.submit(state.room, self(), event) do
               :ok ->
@@ -166,6 +170,27 @@ defmodule AgoraBroker.Socket do
   end
 
   def handle_in(_, state), do: reply(%{"type" => "error", "code" => "UNSUPPORTED_FRAME"}, state)
+
+  # A fresh access token extends this socket's lifetime under the same checks as connect.
+  defp refresh_auth(token, state) when is_binary(token) and byte_size(token) in 1..16_384 do
+    scope = state.route["scope"] || "canvas"
+
+    with {:ok, principal, expiry} <-
+           Auth.verify(token, state.route["canvas_id"], state.identity["client_ip"], state.ws_port, scope),
+         true <- expiry > state.expiry,
+         :ok <- Room.reauth(state.room, self(), principal, expiry) do
+      Process.send_after(self(), :expired, max(1, (expiry - System.system_time(:second)) * 1000))
+
+      reply(
+        %{"type" => "auth_refreshed", "expires_in_ms" => max(0, (expiry - System.system_time(:second)) * 1000)},
+        %{state | expiry: expiry, identity: Map.put(state.identity, "expires_at", expiry)}
+      )
+    else
+      _ -> reply(%{"type" => "auth_refresh_rejected"}, state)
+    end
+  end
+
+  defp refresh_auth(_, state), do: reply(%{"type" => "auth_refresh_rejected"}, state)
   def handle_info(:compression_ready, state), do: {:push, {:text, Jason.encode!(%{type: "transport_ready", encoding: "gzip-v1"})}, state}
   def handle_info({:deliver, payload}, state), do: {:push, AgoraBroker.Compression.frame(payload,state), state}
 
@@ -180,16 +205,13 @@ defmodule AgoraBroker.Socket do
     {:push, {:ping, ""}, state}
   end
 
+  # Timers armed before a token refresh fire early; only the latest expiry closes the socket.
   def handle_info(:expired, state) do
-    send(self(), {:close, :expired})
-
-    {:push,
-     {:text,
-      Jason.encode!(%{
-        type: "server_reconnect",
-        reason: "credentials_expired",
-        retry_after_ms: 100
-      })}, state}
+    if System.system_time(:second) < state.expiry do
+      {:ok, state}
+    else
+      expire(state)
+    end
   end
 
   def handle_info({:DOWN, _, :process, room, _}, %{room: room} = state) do
@@ -233,6 +255,18 @@ defmodule AgoraBroker.Socket do
       _ ->
         result
     end
+  end
+
+  defp expire(state) do
+    send(self(), {:close, :expired})
+
+    {:push,
+     {:text,
+      Jason.encode!(%{
+        type: "server_reconnect",
+        reason: "credentials_expired",
+        retry_after_ms: 100
+      })}, state}
   end
 
   defp reply(payload, state), do: {:reply, :ok, AgoraBroker.Compression.frame(payload,state), state}
