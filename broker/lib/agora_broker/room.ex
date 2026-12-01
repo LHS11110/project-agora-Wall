@@ -517,6 +517,23 @@ defmodule AgoraBroker.Room do
   end
   defp agent_options_valid?(_), do: false
 
+  # Images ride along with a run as base64 JPEG/PNG/WebP; the 800 KB request cap bounds the total.
+  defp agent_images_valid?(%{"images" => nil}), do: true
+  defp agent_images_valid?(%{"images" => images} = event) when is_list(images) do
+    event["operation"] in [nil, "run"] and length(images) <= 4 and
+      Enum.all?(images, fn
+        %{"name" => name, "media_type" => type, "data" => data} = image when map_size(image) == 3 ->
+          is_binary(name) and byte_size(name) in 1..480 and
+            type in ["image/jpeg", "image/png", "image/webp"] and
+            is_binary(data) and byte_size(data) in 1..600_000
+
+        _ ->
+          false
+      end)
+  end
+  defp agent_images_valid?(%{"images" => _}), do: false
+  defp agent_images_valid?(_), do: true
+
   defp runtime_request_valid?(%{"action" => "agent"} = event) do
     not Map.has_key?(event, "api_key") and
     (event["operation"] not in [nil, "run"] or event["consent_version"] == "agent-local-v3") and
@@ -531,6 +548,7 @@ defmodule AgoraBroker.Room do
       (event["operation"] in ["status", "sessions", "session_get", "session_delete"] or (is_binary(event["message"]) and byte_size(event["message"]) in 1..24_000)) and
       is_list(event["selected_ids"] || []) and length(event["selected_ids"] || []) <= 10 and
       Enum.all?(event["selected_ids"] || [], fn id -> is_binary(id) and byte_size(id) in 1..128 end) and
+      agent_images_valid?(event) and
       is_list(event["history"] || []) and length(event["history"] || []) <= 12 and
       Enum.all?(event["history"] || [], fn h -> is_map(h) and h["role"] in ["user", "assistant"] and is_binary(h["content"]) and byte_size(h["content"]) <= 24_000 end) and
       is_nil(event["allow_delete"]) and

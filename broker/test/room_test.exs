@@ -302,6 +302,26 @@ defmodule AgoraBroker.RoomTest do
     refute Map.has_key?(input["event"], "api_key")
   end
 
+  test "agent runs accept a few bounded images and reject anything else", %{room: room, canvas: canvas} do
+    :ok = Room.join(room, self(), client(false, canvas))
+    assert_receive {:deliver, %{"type" => "init_items"}}
+    event = %{"type" => "runtime_execute", "action" => "agent", "operation" => "run",
+      "message" => "describe", "consent_version" => "agent-local-v3", "request_id" => "image-run",
+      "options" => %{"provider" => "local"}}
+    image = %{"name" => "chart.jpg", "media_type" => "image/jpeg", "data" => "QUJD"}
+
+    for images <- [List.duplicate(image, 5), [Map.put(image, "media_type", "image/svg+xml")], [Map.put(image, "data", "")],
+                   [Map.put(image, "url", "https://example.test/a.png")], [Map.put(image, "data", String.duplicate("A", 600_001))], ["raw"], "QUJD"] do
+      assert {:error, "RUNTIME_REQUEST_INVALID"} = Room.submit(room, self(), Map.put(event, "images", images))
+    end
+    assert {:error, "RUNTIME_REQUEST_INVALID"} =
+             Room.submit(room, self(), %{"type" => "runtime_execute", "action" => "agent", "operation" => "status", "images" => [image]})
+
+    assert :ok = Room.submit(room, self(), Map.put(event, "images", [image, Map.put(image, "media_type", "image/png")]))
+    assert_receive {:query, input}
+    assert length(input["event"]["images"]) == 2
+  end
+
   test "runtime management requires write plus execute, while readers may inspect settings", %{room: room, canvas: canvas} do
     base = client(false, canvas)
     :ok = Room.join(room, self(), base)
