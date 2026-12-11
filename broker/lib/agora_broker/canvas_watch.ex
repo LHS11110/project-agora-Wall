@@ -17,7 +17,6 @@ defmodule AgoraBroker.CanvasWatch do
     if Map.get(client, :watching_id) do
       case event do
         %{"type" => type} when type in ["canvas_ops", "workspace_ops", "canvas_settings_update"] -> true
-        %{"type" => "runtime_execute", "action" => "agent", "operation" => op} when op in ["status", "sessions", "session_get"] -> false
         %{"type" => "runtime_execute", "action" => "service", "service" => service} when is_map(service) -> not (service["operation"] == "resource" or (service["operation"] in [nil, "api"] and Map.get(service, "method", "GET") == "GET"))
         %{"type" => "runtime_execute"} -> true
         _ -> false

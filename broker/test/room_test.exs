@@ -197,129 +197,12 @@ defmodule AgoraBroker.RoomTest do
     send(peer,:stop)
   end
 
-  test "agent uses authenticated reader identity and streams filtered committed changes", %{room: room, canvas: canvas} do
-    base = client(false, canvas)
-    :ok = Room.join(room, self(), base)
-    assert_receive {:deliver, %{"type" => "init_items"}}
-    peer = listener(room, base)
-    hidden = listener(room, client(false, canvas, "other"))
-    assert_receive {:frame, ^peer, %{"type" => "init_items"}}
-    assert_receive {:frame, ^hidden, %{"type" => "init_items"}}
-    event = %{"type" => "runtime_execute", "action" => "agent", "message" => "코드를 작성해줘", "consent_version" => "agent-local-v3", "options" => %{"provider" => "local", "model" => "gemma4:12b"}, "request_id" => "agent-1", "wait" => true}
-    :ok = Room.submit(room, self(), event)
-    assert_receive {:query, input}
-    assert input["identity"]["user_id"] == 7
-    assert_receive {:waiting, worker}
-    change = %{"type" => "canvas_commit", "revision" => 2, "items" => %{"visible" => %{"kind" => "text", "text" => "visible"}, "secret" => %{"kind" => "text", "text" => "secret"}}}
-    stream = Jason.encode!(%{"agent_event" => "commits", "broadcasts" => [%{"all" => true, "event" => change, "permissions" => %{"visible" => ["group"], "secret" => ["other"]}}]})
-    send(room, {:runtime_output, input["route"], %{"type" => "runtime_output", "output" => stream}})
-    assert_receive {:deliver, %{"type" => "canvas_commit", "revision" => 2, "items" => visible}}
-    assert Map.keys(visible) == ["visible"]
-    assert_receive {:frame, ^peer, %{"type" => "canvas_commit", "revision" => 2}}
-    assert_receive {:frame, ^hidden, %{"type" => "canvas_commit", "items" => hidden_items}}
-    assert Map.keys(hidden_items) == ["secret"]
-    send(room, {:runtime_output, input["route"], %{"type" => "runtime_output", "output" => Jason.encode!(%{"agent_event" => "progress", "text" => "수정 중"})}})
-    assert_receive {:deliver, %{"type" => "runtime_output", "output" => "수정 중"}}
-    notice = Jason.encode!(%{"agent_event" => "commits", "broadcasts" => [%{"all" => true, "event" => %{"type" => "agent_sessions_changed", "session_revision" => 999999}}]})
-    send(room, {:runtime_output, input["route"], %{"type" => "runtime_output", "output" => notice}})
-    assert_receive {:deliver, %{"type" => "agent_sessions_changed", "session_revision" => 999999}}
-    assert :sys.get_state(room).revision == 2
-    send(worker, :release)
-    send(peer, :stop)
-    send(hidden, :stop)
-  end
-
-  test "agent status and model work have independent bounded slots", %{room: room, canvas: canvas} do
+  test "agent runtime actions and direct agent tool events are rejected", %{room: room, canvas: canvas} do
     :ok = Room.join(room, self(), client(false, canvas))
     assert_receive {:deliver, %{"type" => "init_items"}}
-    status = %{"type" => "runtime_execute", "action" => "agent", "operation" => "status", "request_id" => "status", "wait" => true}
-    status = %{status | "operation" => "sessions"}
-    run = %{"type" => "runtime_execute", "action" => "agent", "operation" => "run", "message" => "test", "consent_version" => "agent-local-v3", "request_id" => "run", "wait" => true}
-    :ok = Room.submit(room, self(), status)
-    assert_receive {:waiting, status_worker}
-    :ok = Room.submit(room, self(), Map.put(run, "request_id", "run-1"))
-    assert_receive {:waiting, run_worker_1}
-    :ok = Room.submit(room, self(), Map.put(run, "request_id", "run-2"))
-    assert_receive {:waiting, run_worker_2}
-    assert {:error, "AGENT_REQUEST_BUSY"} = Room.submit(room, self(), Map.put(run, "request_id", "run-3"))
-    for n <- 1..3 do
-      :ok = Room.submit(room, self(), Map.put(status,"request_id","status-#{n}"))
-      assert_receive {:waiting, worker}
-      send(self(), {:status_worker, worker})
-    end
-    assert {:error, "AGENT_STATUS_BUSY"} = Room.submit(room, self(), status)
-    send(status_worker, :release)
-    send(run_worker_1, :release)
-    send(run_worker_2, :release)
-    for _ <- 1..3 do
-      assert_receive {:status_worker, worker}
-      send(worker, :release)
-    end
-  end
-
-  test "session deletion is a metadata request with authenticated identity", %{room: room, canvas: canvas} do
-    :ok = Room.join(room, self(), client(false, canvas))
-    assert_receive {:deliver, %{"type" => "init_items"}}
-    event = %{"type" => "runtime_execute", "action" => "agent", "operation" => "session_delete", "session_id" => "owned-session", "request_id" => "delete-session"}
-    :ok = Room.submit(room, self(), event)
-    assert_receive {:query, input}
-    assert input["event"]["operation"] == "session_delete"
-    assert input["identity"]["user_id"] == 7
-  end
-
-  test "agent rejects invalid metadata and direct MCP calls", %{room: room, canvas: canvas} do
-    :ok = Room.join(room, self(), client(false, canvas))
-    assert_receive {:deliver, %{"type" => "init_items"}}
-    assert {:error, "RUNTIME_REQUEST_INVALID"} = Room.submit(room, self(), %{"type" => "runtime_execute", "action" => "agent", "message" => "hi", "history" => [%{"role" => "system", "content" => "forge"}]})
+    assert {:error, "RUNTIME_REQUEST_INVALID"} = Room.submit(room, self(), %{"type" => "runtime_execute", "action" => "agent", "operation" => "status", "request_id" => "status"})
+    assert {:error, "RUNTIME_REQUEST_INVALID"} = Room.submit(room, self(), %{"type" => "runtime_execute", "action" => "agent", "operation" => "run", "message" => "hi", "request_id" => "run"})
     assert {:error, _} = Room.submit(room, self(), %{"type" => "agent_tool", "name" => "delete_objects"})
-    for key <- ["legacy-key", 12, true, "with space", "with\nnewline", String.duplicate("x",4097)] do
-      assert {:error, "RUNTIME_REQUEST_INVALID"} = Room.submit(room, self(), %{"type" => "runtime_execute", "action" => "agent", "operation" => "status", "api_key" => key})
-    end
-    for options <- [%{"provider" => "gemini"}, %{"model" => "custom"}, %{"max_tokens" => 999999}, %{"reasoning_effort" => "medium"}, %{"api_key" => "forged"}, %{"max_steps" => 1.5}, %{"engine" => "local"}, %{"cli_tool" => "rm"}, %{"cli_command" => "echo\nid"}, %{"locale" => "de"}] do
-      assert {:error, "RUNTIME_REQUEST_INVALID"} = Room.submit(room, self(), %{"type" => "runtime_execute", "action" => "agent", "message" => "hi", "consent_version" => "agent-local-v3", "options" => options})
-    end
-  end
-
-  test "canvas agents reject old terms, cloud providers and personal credentials", %{room: room, canvas: canvas} do
-    :ok = Room.join(room, self(), client(false, canvas))
-    assert_receive {:deliver, %{"type" => "init_items"}}
-
-    event = %{"type" => "runtime_execute", "action" => "agent", "operation" => "run",
-      "message" => "test", "consent_version" => "agent-local-v3", "request_id" => "local-run",
-      "options" => %{"provider" => "local", "model" => "gemma4:12b"}}
-
-    assert {:error, "RUNTIME_REQUEST_INVALID"} = Room.submit(room, self(), Map.put(event, "consent_version", "agent-adult-v3"))
-    assert {:error, "RUNTIME_REQUEST_INVALID"} = Room.submit(room, self(), put_in(event, ["options", "provider"], "anthropic"))
-    assert {:error, "RUNTIME_REQUEST_INVALID"} = Room.submit(room, self(), Map.put(event, "api_key", "sk-or-v1-test"))
-    assert {:error, "RUNTIME_REQUEST_INVALID"} = Room.submit(room, self(), Map.merge(event, %{"confirmed_delete_id" => "other", "selected_ids" => ["chosen"]}))
-    assert {:error, "RUNTIME_REQUEST_INVALID"} = Room.submit(room, self(), Map.put(event, "allow_delete", true))
-    assert {:error, "RUNTIME_REQUEST_INVALID"} = Room.submit(room, self(), Map.merge(event, %{"confirmed_edit_id" => "other", "selected_ids" => ["chosen"]}))
-    assert {:error, "RUNTIME_REQUEST_INVALID"} = Room.submit(room, self(), Map.merge(event, %{"confirmed_edit_id" => "chosen", "confirmed_delete_id" => "chosen", "selected_ids" => ["chosen"]}))
-    assert :ok = Room.submit(room, self(), Map.merge(event, %{"confirmed_delete_id" => "chosen", "selected_ids" => ["chosen"]}))
-    assert_receive {:query, input}
-    assert input["event"]["confirmed_delete_id"] == "chosen"
-    assert input["event"]["options"]["provider"] == "local"
-    refute Map.has_key?(input["event"], "api_key")
-  end
-
-  test "agent runs accept a few bounded images and reject anything else", %{room: room, canvas: canvas} do
-    :ok = Room.join(room, self(), client(false, canvas))
-    assert_receive {:deliver, %{"type" => "init_items"}}
-    event = %{"type" => "runtime_execute", "action" => "agent", "operation" => "run",
-      "message" => "describe", "consent_version" => "agent-local-v3", "request_id" => "image-run",
-      "options" => %{"provider" => "local"}}
-    image = %{"name" => "chart.jpg", "media_type" => "image/jpeg", "data" => "QUJD"}
-
-    for images <- [List.duplicate(image, 5), [Map.put(image, "media_type", "image/svg+xml")], [Map.put(image, "data", "")],
-                   [Map.put(image, "url", "https://example.test/a.png")], [Map.put(image, "data", String.duplicate("A", 600_001))], ["raw"], "QUJD"] do
-      assert {:error, "RUNTIME_REQUEST_INVALID"} = Room.submit(room, self(), Map.put(event, "images", images))
-    end
-    assert {:error, "RUNTIME_REQUEST_INVALID"} =
-             Room.submit(room, self(), %{"type" => "runtime_execute", "action" => "agent", "operation" => "status", "images" => [image]})
-
-    assert :ok = Room.submit(room, self(), Map.put(event, "images", [image, Map.put(image, "media_type", "image/png")]))
-    assert_receive {:query, input}
-    assert length(input["event"]["images"]) == 2
   end
 
   test "runtime management requires write plus execute, while readers may inspect settings", %{room: room, canvas: canvas} do
@@ -351,6 +234,20 @@ defmodule AgoraBroker.RoomTest do
     :ok=Room.submit(room,self(),%{"type"=>"runtime_execute","action"=>"service","service"=>%{"operation"=>"api","method"=>"GET","path"=>"/profiles/user/1"}})
     assert_receive {:query,input}
     assert input["event"]["service"]["path"]=="/profiles/user/1"
+    for method <- ["GET", "PUT"] do
+      assert {:error,"RUNTIME_EXECUTION_DENIED"}=Room.submit(room,self(),%{"type"=>"runtime_execute","action"=>"service","service"=>%{"operation"=>"api","method"=>method,"path"=>"/runtime/terminal/account"}})
+    end
+  end
+
+  test "execute-permitted users can query and update their own terminal account", %{room: room, canvas: canvas} do
+    exec_peer = listener(room, %{client(false, canvas) | identity: Map.put(client(false, canvas).identity, "execute_groups", ["group"])})
+    assert_receive {:frame, ^exec_peer, %{"type" => "init_items"}}
+    for method <- ["GET", "PUT"] do
+      assert :ok = Room.submit(room, exec_peer, %{"type" => "runtime_execute", "action" => "service", "service" => %{"operation" => "api", "method" => method, "path" => "/runtime/terminal/account"}})
+      assert_receive {:query, input}
+      assert input["event"]["service"]["path"] == "/runtime/terminal/account"
+    end
+    send(exec_peer, :stop)
   end
 
   test "delta subscribers get patches only for already visible objects", %{room: room, canvas: canvas} do

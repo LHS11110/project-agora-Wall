@@ -419,8 +419,7 @@ defmodule AgoraBroker.Room do
             {:reply, {:error, "RUNTIME_REQUEST_TOO_LARGE"}, state}
 
           type == "runtime_execute" and runtime_busy?(event, state) ->
-            code = if event["action"] == "agent", do: (if event["operation"] in ["status", "sessions", "session_get", "session_delete"], do: "AGENT_STATUS_BUSY", else: "AGENT_REQUEST_BUSY"), else: "RUNTIME_BUSY"
-            {:reply, {:error, code}, state}
+            {:reply, {:error, "RUNTIME_BUSY"}, state}
 
           type == "runtime_execute" ->
             {:reply, :ok, start_runtime_request(client, event, state)}
@@ -459,18 +458,13 @@ defmodule AgoraBroker.Room do
     end
   end
 
-  defp runtime_category(%{"action" => "agent", "operation" => operation}) when operation in ["status", "sessions", "session_get", "session_delete"], do: "agent_status"
-  defp runtime_category(%{"action" => action}) when action in ["agent", "service"], do: action
+  defp runtime_category(%{"action" => "service"}), do: "service"
   defp runtime_category(_), do: "vm"
 
-  defp runtime_busy?(event,state) do
+  defp runtime_busy?(event, state) do
     kind = runtime_category(event)
-    limit = cond do
-      kind in ["service", "agent_status"] -> 4
-      kind == "agent" -> 2
-      true -> 1
-    end
-    Enum.count(state.runtime_tasks, fn {_,entry} -> runtime_category(entry.event) == kind end) >= limit
+    limit = if kind == "service", do: 4, else: 1
+    Enum.count(state.runtime_tasks, fn {_, entry} -> runtime_category(entry.event) == kind end) >= limit
   end
 
   defp workspace_files_allowed?(identity, event, size) do
@@ -481,16 +475,12 @@ defmodule AgoraBroker.Room do
         ((identity["groups"] || []) != [] and (read or (identity["write_groups"] || []) != [])))
   end
 
-  defp runtime_allowed?(identity, %{"action" => "agent"}) do
-    identity["is_admin"] == true or (identity["groups"] || []) != []
-  end
-
   defp runtime_allowed?(identity, event) do
     if event["action"]=="service" do
       request=event["service"]||%{}
       read=request["operation"]=="resource" or (request["operation"] in [nil,"api"] and (request["method"] in [nil,"GET"] or String.starts_with?(request["path"]||"", "/github") or request["path"] in ["/access","/link-preview"]))
       manager=String.starts_with?(request["path"]||"", "/bots") or request["path"] in ["/github/bind","/github/permissions","/people"] or (request["path"]=="" and request["method"]=="DELETE") or (request["path"]=="/image" and not read)
-      identity["is_admin"]==true or (not manager and (if request["path"]=="/runtime/terminal/ticket",do: Policy.can_execute?(identity),else: (if read,do: (identity["groups"]||[])!=[],else: (identity["write_groups"]||[])!=[])))
+      identity["is_admin"]==true or (not manager and (if request["path"] in ["/runtime/terminal/ticket", "/runtime/terminal/account"],do: Policy.can_execute?(identity),else: (if read,do: (identity["groups"]||[])!=[],else: (identity["write_groups"]||[])!=[])))
     else
     if event["action"] == "manage" and get_in(event, ["management", "action"]) == "settings_get" do
       identity["is_admin"] == true or (identity["groups"] || []) != []
@@ -499,65 +489,6 @@ defmodule AgoraBroker.Room do
       Policy.can_execute?(identity) and (not manage or identity["is_admin"] == true or (identity["write_groups"] || []) != [])
     end
   end
-  end
-
-  defp agent_options_valid?(options) when is_map(options) do
-    Enum.all?(options, fn
-      {"provider", value} -> value == "local"
-      {"model", value} -> value in ["", "qwen2.5:1.5b", "gemma4:12b"]
-      {"reasoning_effort", value} -> value in ["low", "high", "max"]
-      {"max_tokens", value} -> is_integer(value) and value in 512..32768
-      {"max_steps", value} -> is_integer(value) and value in 1..12
-      {"temperature", value} -> is_number(value) and value >= 0 and value <= 2
-      {"top_p", value} -> is_number(value) and value >= 0.05 and value <= 1
-      {"engine", value} -> value == "api"
-      {"locale", value} -> value in ["ko", "en", "zh", "ja", "fr"]
-      _ -> false
-    end)
-  end
-  defp agent_options_valid?(_), do: false
-
-  # Images ride along with a run as base64 JPEG/PNG/WebP; the 800 KB request cap bounds the total.
-  defp agent_images_valid?(%{"images" => nil}), do: true
-  defp agent_images_valid?(%{"images" => images} = event) when is_list(images) do
-    event["operation"] in [nil, "run"] and length(images) <= 4 and
-      Enum.all?(images, fn
-        %{"name" => name, "media_type" => type, "data" => data} = image when map_size(image) == 3 ->
-          is_binary(name) and byte_size(name) in 1..480 and
-            type in ["image/jpeg", "image/png", "image/webp"] and
-            is_binary(data) and byte_size(data) in 1..600_000
-
-        _ ->
-          false
-      end)
-  end
-  defp agent_images_valid?(%{"images" => _}), do: false
-  defp agent_images_valid?(_), do: true
-
-  defp runtime_request_valid?(%{"action" => "agent"} = event) do
-    not Map.has_key?(event, "api_key") and
-    (event["operation"] not in [nil, "run"] or event["consent_version"] == "agent-local-v3") and
-    agent_options_valid?(Map.get(event, "options", %{})) and
-    event["operation"] in [nil, "run", "status", "sessions", "session_get", "session_delete"] and
-      (is_nil(event["session_id"]) or (is_binary(event["session_id"]) and byte_size(event["session_id"]) in 1..128)) and
-      (is_nil(event["turn_id"]) or (is_binary(event["turn_id"]) and byte_size(event["turn_id"]) in 1..128)) and
-      event["include_history"] in [nil,true,false] and
-      (is_nil(event["offset"]) or (is_integer(event["offset"]) and event["offset"] in 0..10000000)) and
-      (is_nil(event["before"]) or (is_integer(event["before"]) and event["before"] >= 0)) and
-      (is_nil(event["limit"]) or (is_integer(event["limit"]) and event["limit"] in 1..100)) and
-      (event["operation"] in ["status", "sessions", "session_get", "session_delete"] or (is_binary(event["message"]) and byte_size(event["message"]) in 1..24_000)) and
-      is_list(event["selected_ids"] || []) and length(event["selected_ids"] || []) <= 10 and
-      Enum.all?(event["selected_ids"] || [], fn id -> is_binary(id) and byte_size(id) in 1..128 end) and
-      agent_images_valid?(event) and
-      is_list(event["history"] || []) and length(event["history"] || []) <= 12 and
-      Enum.all?(event["history"] || [], fn h -> is_map(h) and h["role"] in ["user", "assistant"] and is_binary(h["content"]) and byte_size(h["content"]) <= 24_000 end) and
-      is_nil(event["allow_delete"]) and
-      (is_nil(event["confirmed_edit_id"]) or
-        (event["operation"] in [nil, "run"] and is_binary(event["confirmed_edit_id"]) and
-          is_nil(event["confirmed_delete_id"]) and event["selected_ids"] == [event["confirmed_edit_id"]])) and
-      (is_nil(event["confirmed_delete_id"]) or
-        (event["operation"] in [nil, "run"] and is_binary(event["confirmed_delete_id"]) and
-          event["selected_ids"] == [event["confirmed_delete_id"]]))
   end
 
   defp runtime_request_valid?(event) do
@@ -843,29 +774,10 @@ defmodule AgoraBroker.Room do
   def handle_info({:runtime_output, route, %{"type" => "runtime_output", "output" => output}}, state)
       when is_binary(output) do
     entry = Enum.find_value(state.runtime_tasks, fn {_ref, task} -> if task.route == route, do: task end)
-
-    if entry && entry.event["action"] == "agent" do
-      case Jason.decode(output) do
-        {:ok, %{"agent_event" => "commits", "broadcasts" => broadcasts}} when is_list(broadcasts) ->
-          for broadcast <- broadcasts,
-              {pid, client} <- state.sessions,
-              not client.rtc and Policy.receives?(client.identity, broadcast) do
-            deliver(pid, filtered_event(broadcast, client.identity))
-          end
-          send(self(), {:voice_revoke, broadcasts})
-          revision = Enum.reduce(broadcasts, state.revision, fn b, r -> max(r, get_in(b, ["event", "revision"]) || 0) end)
-          {:noreply, %{state | revision: revision}}
-        {:ok, %{"agent_event" => "progress", "text" => text}} when is_binary(text) ->
-          if Map.has_key?(state.sessions, entry.client.pid), do: deliver(entry.client.pid, %{"type" => "runtime_output", "request_id" => entry.event["request_id"], "output" => text})
-          {:noreply, state}
-        _ -> {:noreply, state}
-      end
-    else
-      if entry && Map.has_key?(state.sessions, entry.client.pid) do
-        deliver(entry.client.pid, %{"type" => "runtime_output", "request_id" => entry.event["request_id"], "output" => output})
-      end
-      {:noreply, state}
+    if entry && Map.has_key?(state.sessions, entry.client.pid) do
+      deliver(entry.client.pid, %{"type" => "runtime_output", "request_id" => entry.event["request_id"], "output" => output})
     end
+    {:noreply, state}
   end
 
   def handle_info({:DOWN, ref, :process, _pid, _reason}, %{runtime_tasks: runtime_tasks} = state)
