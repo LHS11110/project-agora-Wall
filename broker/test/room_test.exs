@@ -225,6 +225,17 @@ defmodule AgoraBroker.RoomTest do
     assert byte_size(input["event"]["stdin"]) == 65_536
   end
 
+  test "Lean 4 code is forwarded and unknown languages stop at the broker", %{room: room, canvas: canvas} do
+    base = client(false, canvas)
+    :ok = Room.join(room, self(), %{base | identity: Map.put(base.identity, "execute_groups", ["group"])})
+    assert_receive {:deliver, %{"type" => "init_items"}}
+    event = %{"type" => "runtime_execute", "action" => "execute", "language" => "lean4", "object_id" => "code", "code" => "#eval 1 + 1"}
+    :ok = Room.submit(room, self(), event)
+    assert_receive {:query, input}
+    assert input["event"]["language"] == "lean4"
+    assert {:error, "RUNTIME_REQUEST_INVALID"} = Room.submit(room, self(), %{event | "language" => "lean3"})
+  end
+
   test "canvas service manager actions stop at the broker for ordinary readers", %{room: room, canvas: canvas} do
     :ok=Room.join(room,self(),client(false,canvas))
     assert_receive {:deliver,%{"type"=>"init_items"}}

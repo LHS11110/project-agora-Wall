@@ -504,7 +504,7 @@ defmodule AgoraBroker.Room do
       is_binary(action) and action in ["execute", "build", "notebook"] and
         is_binary(code) and byte_size(code) <= 65_536 and
         is_binary(object_id) and byte_size(object_id) in 1..128 and
-        (action == "notebook" or event["language"] in ["python", "javascript", "c", "cpp", "bash", "java"]) and
+        (action == "notebook" or event["language"] in ["python", "javascript", "c", "cpp", "bash", "java", "lean4"]) and
         (action != "notebook" or
           (event["operation"] in [nil, "execute", "prepare", "reset"] and
            is_binary(event["notebook_id"]) and byte_size(event["notebook_id"]) in 1..128 and
