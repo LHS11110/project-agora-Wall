@@ -253,6 +253,8 @@ defmodule AgoraBroker.RoomTest do
     # Container objects run in the canvas VM: execute permission, not write, decides.
     assert {:error,"RUNTIME_EXECUTION_DENIED"}=Room.submit(room,self(),%{"type"=>"runtime_execute","action"=>"service","service"=>%{"operation"=>"api","method"=>"POST","path"=>"/runtime/containers"}})
     assert {:error, "RUNTIME_EXECUTION_DENIED"} = Room.submit(room, self(), %{"type"=>"runtime_execute","action"=>"service","service"=>%{"operation"=>"api","method"=>"POST","path"=>"/runtime/kubernetes"}})
+    # The VM monitor shows process names of everyone's work in the VM.
+    assert {:error, "RUNTIME_EXECUTION_DENIED"} = Room.submit(room, self(), %{"type"=>"runtime_execute","action"=>"service","service"=>%{"operation"=>"api","method"=>"POST","path"=>"/runtime/metrics"}})
   end
 
   test "execute-permitted users can query and update their own terminal account", %{room: room, canvas: canvas} do
@@ -268,6 +270,8 @@ defmodule AgoraBroker.RoomTest do
     assert input["event"]["service"]["path"] == "/runtime/containers"
     assert :ok = Room.submit(room, exec_peer, %{"type"=>"runtime_execute","action"=>"service","service"=>%{"operation"=>"api","method"=>"POST","path"=>"/runtime/kubernetes","body"=>%{"operation"=>"status"}}})
     assert_receive {:query, %{"event"=>%{"service"=>%{"path"=>"/runtime/kubernetes"}}}}
+    assert :ok = Room.submit(room, exec_peer, %{"type"=>"runtime_execute","action"=>"service","service"=>%{"operation"=>"api","method"=>"POST","path"=>"/runtime/metrics","body"=>%{"detail"=>true}}})
+    assert_receive {:query, %{"event"=>%{"service"=>%{"path"=>"/runtime/metrics"}}}}
     send(exec_peer, :stop)
   end
 

@@ -504,7 +504,7 @@ defmodule AgoraBroker.Room do
       agent_account = request["operation"] in [nil,"api"] and Regex.match?(~r{^/agents(?:/[1-9][0-9]*(?:/rotate)?)?$}, request["path"] || "")
       read = read or agent_account
       manager=String.starts_with?(request["path"]||"", "/bots") or request["path"] in ["/github/bind","/github/permissions","/people"] or (request["path"]=="" and request["method"]=="DELETE") or (request["path"]=="/image" and not read)
-      identity["is_admin"]==true or (not manager and (if request["path"] in ["/runtime/terminal/ticket", "/runtime/terminal/account", "/runtime/containers", "/runtime/kubernetes"],do: Policy.can_execute?(identity),else: (if read,do: (identity["groups"]||[])!=[],else: (identity["write_groups"]||[])!=[])))
+      identity["is_admin"]==true or (not manager and (if request["path"] in ["/runtime/terminal/ticket", "/runtime/terminal/account", "/runtime/containers", "/runtime/metrics", "/runtime/kubernetes"],do: Policy.can_execute?(identity),else: (if read,do: (identity["groups"]||[])!=[],else: (identity["write_groups"]||[])!=[])))
     else
     if event["action"] == "manage" and get_in(event, ["management", "action"]) == "settings_get" do
       identity["is_admin"] == true or (identity["groups"] || []) != []
