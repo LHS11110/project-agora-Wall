@@ -87,7 +87,8 @@ defmodule AgoraBroker.Room do
        queued_bytes: 0,
        active: nil,
        runtime_tasks: %{},
-       voice_checks: %{}
+       voice_checks: %{},
+       ide_staging: AgoraBroker.IdeStaging.new()
      }}
   end
 
@@ -229,7 +230,7 @@ defmodule AgoraBroker.Room do
           Map.take(state.sessions[bound].identity, [
             "groups",
             "member_groups",
-            "write_groups",
+            "write_groups", "create_groups", "delete_groups", "chat_groups",
             "execute_groups",
             "is_admin",
             "group_bits",
@@ -370,6 +371,26 @@ defmodule AgoraBroker.Room do
       AgoraBroker.CanvasWatch.blocked?(client, event) ->
         {:reply, {:error, "WATCH_READ_ONLY"}, state}
 
+      AgoraBroker.IdeStaging.event_type?(type) ->
+        event =
+          event
+          |> Map.drop([
+            "user_id",
+            "userId",
+            "sender_id",
+            "senderId",
+            "sender_user_id",
+            "canvas_id",
+            "capability",
+            "identity",
+            "principal",
+            "token",
+            "route"
+          ])
+          |> Map.put("request_id", valid_id(event["request_id"]))
+
+        AgoraBroker.IdeStaging.handle(client, event, state)
+
       type not in [
         "canvas_ops",
         "canvas_sync",
@@ -479,8 +500,11 @@ defmodule AgoraBroker.Room do
     if event["action"]=="service" do
       request=event["service"]||%{}
       read=request["operation"]=="resource" or (request["operation"] in [nil,"api"] and (request["method"] in [nil,"GET"] or String.starts_with?(request["path"]||"", "/github") or request["path"] in ["/access","/link-preview"]))
+      # Spring checks the creator and delegated group even for read-only members.
+      agent_account = request["operation"] in [nil,"api"] and Regex.match?(~r{^/agents(?:/[1-9][0-9]*(?:/rotate)?)?$}, request["path"] || "")
+      read = read or agent_account
       manager=String.starts_with?(request["path"]||"", "/bots") or request["path"] in ["/github/bind","/github/permissions","/people"] or (request["path"]=="" and request["method"]=="DELETE") or (request["path"]=="/image" and not read)
-      identity["is_admin"]==true or (not manager and (if request["path"] in ["/runtime/terminal/ticket", "/runtime/terminal/account"],do: Policy.can_execute?(identity),else: (if read,do: (identity["groups"]||[])!=[],else: (identity["write_groups"]||[])!=[])))
+      identity["is_admin"]==true or (not manager and (if request["path"] in ["/runtime/terminal/ticket", "/runtime/terminal/account", "/runtime/containers", "/runtime/kubernetes"],do: Policy.can_execute?(identity),else: (if read,do: (identity["groups"]||[])!=[],else: (identity["write_groups"]||[])!=[])))
     else
     if event["action"] == "manage" and get_in(event, ["management", "action"]) == "settings_get" do
       identity["is_admin"] == true or (identity["groups"] || []) != []
@@ -591,6 +615,22 @@ defmodule AgoraBroker.Room do
     {:noreply, state}
   end
 
+  def handle_info({:ide_stage_idle, path, token}, state) do
+    {:noreply, AgoraBroker.IdeStaging.handle_idle(path, token, state)}
+  end
+
+  def handle_info({ref, result}, %{ide_staging: %{tasks: tasks}} = state)
+      when is_map_key(tasks, ref) do
+    {:ok, next_state} = AgoraBroker.IdeStaging.handle_task_result(ref, result, state)
+    {:noreply, next_state}
+  end
+
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, %{ide_staging: %{tasks: tasks}} = state)
+      when is_map_key(tasks, ref) do
+    {:ok, next_state} = AgoraBroker.IdeStaging.handle_task_down(ref, state)
+    {:noreply, next_state}
+  end
+
   def handle_info({ref, result}, %{voice_checks: checks} = state) when is_map_key(checks, ref) do
     Process.demonitor(ref, [:flush])
     {check, checks} = Map.pop!(checks, ref)
@@ -675,7 +715,7 @@ defmodule AgoraBroker.Room do
                     Map.take(entry.client.identity, [
                       "groups",
                       "member_groups",
-                      "write_groups",
+                      "write_groups", "create_groups", "delete_groups", "chat_groups",
                       "execute_groups",
                       "is_admin",
                       "group_bits",
@@ -709,6 +749,18 @@ defmodule AgoraBroker.Room do
                do: force_sync(state)
 
             state = %{state | revision: state_revision}
+
+            state =
+              if entry.event["type"] == "workspace_files" and response["ok"] == true do
+                AgoraBroker.IdeStaging.handle_workspace_mutation(
+                  entry.event["operation"],
+                  entry.event["path"],
+                  entry.event["target"],
+                  state
+                )
+              else
+                state
+              end
 
             if result["refresh_sessions"] == true do
               state = %{state | settings_revision: response["settings"]["settings_revision"]}
@@ -810,7 +862,8 @@ defmodule AgoraBroker.Room do
 
     case Enum.find(state.sessions, fn {_pid, client} -> not client.rtc end) do
       nil ->
-        if map_size(state.sessions) == 0 and is_nil(state.active),
+        if map_size(state.sessions) == 0 and is_nil(state.active) and
+             not AgoraBroker.IdeStaging.has_staged?(state.ide_staging),
           do: {:stop, :normal, state},
           else: {:noreply, state}
 
@@ -866,7 +919,7 @@ defmodule AgoraBroker.Room do
       Map.take(identity, [
         "groups",
         "member_groups",
-        "write_groups",
+        "write_groups", "create_groups", "delete_groups", "chat_groups",
         "execute_groups",
         "is_admin",
         "group_bits",
@@ -1074,7 +1127,7 @@ defmodule AgoraBroker.Room do
   defp pending_save(_, _, _), do: nil
 
   def format_status(status),
-    do: Map.update(status, :state, %{}, &Map.drop(&1, [:sessions, :queue, :active, :runtime_tasks]))
+    do: Map.update(status, :state, %{}, &Map.drop(&1, [:sessions, :queue, :active, :runtime_tasks, :ide_staging]))
 
   defp request_error(event, code),
     do: %{
@@ -1091,6 +1144,7 @@ defmodule AgoraBroker.Room do
         client.bound == pid,
         do: send(other, {:close, :canvas_socket_closed})
 
+    state = AgoraBroker.IdeStaging.client_left(pid, state)
     AgoraBroker.CanvasWatch.reconcile(%{state | sessions: Map.delete(state.sessions, pid)})
   end
 

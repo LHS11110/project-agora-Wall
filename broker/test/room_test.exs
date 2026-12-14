@@ -239,7 +239,9 @@ defmodule AgoraBroker.RoomTest do
   test "canvas service manager actions stop at the broker for ordinary readers", %{room: room, canvas: canvas} do
     :ok=Room.join(room,self(),client(false,canvas))
     assert_receive {:deliver,%{"type"=>"init_items"}}
-    for path <- ["/bots", "/github/bind", "/people"] do
+    assert :ok = Room.submit(room,self(),%{"type"=>"runtime_execute","action"=>"service","service"=>%{"operation"=>"api","method"=>"POST","path"=>"/agents"}})
+    assert_receive {:query, %{"event"=>%{"service"=>%{"path"=>"/agents"}}}}
+    for path <- ["/agents/invalid", "/bots", "/github/bind", "/people"] do
       assert {:error,"RUNTIME_EXECUTION_DENIED"}=Room.submit(room,self(),%{"type"=>"runtime_execute","action"=>"service","service"=>%{"operation"=>"api","method"=>"POST","path"=>path}})
     end
     :ok=Room.submit(room,self(),%{"type"=>"runtime_execute","action"=>"service","service"=>%{"operation"=>"api","method"=>"GET","path"=>"/profiles/user/1"}})
@@ -248,6 +250,9 @@ defmodule AgoraBroker.RoomTest do
     for method <- ["GET", "PUT"] do
       assert {:error,"RUNTIME_EXECUTION_DENIED"}=Room.submit(room,self(),%{"type"=>"runtime_execute","action"=>"service","service"=>%{"operation"=>"api","method"=>method,"path"=>"/runtime/terminal/account"}})
     end
+    # Container objects run in the canvas VM: execute permission, not write, decides.
+    assert {:error,"RUNTIME_EXECUTION_DENIED"}=Room.submit(room,self(),%{"type"=>"runtime_execute","action"=>"service","service"=>%{"operation"=>"api","method"=>"POST","path"=>"/runtime/containers"}})
+    assert {:error, "RUNTIME_EXECUTION_DENIED"} = Room.submit(room, self(), %{"type"=>"runtime_execute","action"=>"service","service"=>%{"operation"=>"api","method"=>"POST","path"=>"/runtime/kubernetes"}})
   end
 
   test "execute-permitted users can query and update their own terminal account", %{room: room, canvas: canvas} do
@@ -258,6 +263,11 @@ defmodule AgoraBroker.RoomTest do
       assert_receive {:query, input}
       assert input["event"]["service"]["path"] == "/runtime/terminal/account"
     end
+    assert :ok = Room.submit(room, exec_peer, %{"type" => "runtime_execute", "action" => "service", "service" => %{"operation" => "api", "method" => "POST", "path" => "/runtime/containers", "body" => %{"operation" => "status"}}})
+    assert_receive {:query, input}
+    assert input["event"]["service"]["path"] == "/runtime/containers"
+    assert :ok = Room.submit(room, exec_peer, %{"type"=>"runtime_execute","action"=>"service","service"=>%{"operation"=>"api","method"=>"POST","path"=>"/runtime/kubernetes","body"=>%{"operation"=>"status"}}})
+    assert_receive {:query, %{"event"=>%{"service"=>%{"path"=>"/runtime/kubernetes"}}}}
     send(exec_peer, :stop)
   end
 

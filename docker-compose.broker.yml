@@ -30,6 +30,7 @@ services:
       CPP_INTERNAL_API_TOKEN: ${CPP_INTERNAL_API_TOKEN:?Configure the same internal token as BE}
       BROKER_SECRET_KEY_BASE: ${BROKER_SECRET_KEY_BASE:?Run scripts/setup.py}
       BROKER_ALLOWED_ORIGINS: ${BROKER_ALLOWED_ORIGINS:-https://localhost:8443,https://127.0.0.1:8443}
+      IDE_STAGE_IDLE_MS: ${IDE_STAGE_IDLE_MS:-300000}
       # Call media: the SFU listens only on the isolated relay network.
       SFU_ICE_IP: 10.42.0.3
       SFU_ICE_PORTS: 50200-50999
