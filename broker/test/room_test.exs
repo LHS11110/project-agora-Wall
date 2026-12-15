@@ -210,6 +210,7 @@ defmodule AgoraBroker.RoomTest do
     :ok = Room.join(room, self(), base)
     assert_receive {:deliver, %{"type" => "init_items"}}
     assert {:error, "RUNTIME_EXECUTION_DENIED"} = Room.submit(room, self(), %{"type" => "runtime_execute", "action" => "manage", "management" => %{"action" => "disk_set", "sizeGiB" => 8, "revision" => 0}})
+    assert {:error, "RUNTIME_EXECUTION_DENIED"} = Room.submit(room, self(), %{"type" => "runtime_execute", "action" => "manage", "management" => %{"action" => "lifetime_set", "lifetime" => %{}, "revision" => 0}})
     :ok = Room.submit(room, self(), %{"type" => "runtime_execute", "action" => "manage", "management" => %{"action" => "settings_get"}})
     assert_receive {:query, input}
     assert input["event"]["management"]["action"] == "settings_get"

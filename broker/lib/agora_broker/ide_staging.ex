@@ -768,6 +768,9 @@ defmodule AgoraBroker.IdeStaging do
     staging = state.ide_staging
 
     case Map.get(staging.files, path) do
+      %{status: :loading, waiters: []} ->
+        %{state | ide_staging: %{staging | files: Map.delete(staging.files, path)}}
+
       %{status: :loading, waiters: waiters} ->
         case extract_workspace_read(result) do
           {:ok, file_data} ->
@@ -819,6 +822,7 @@ defmodule AgoraBroker.IdeStaging do
                     idle_timer: nil,
                     editors: editors,
                     awareness: %{},
+                    reader: hd(waiters).client,
                     last_writer: writer,
                     save_in_flight: nil
                   }

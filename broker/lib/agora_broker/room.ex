@@ -88,6 +88,7 @@ defmodule AgoraBroker.Room do
        active: nil,
        runtime_tasks: %{},
        voice_checks: %{},
+       ide_views: %{}, canvas_views: %{},
        ide_staging: AgoraBroker.IdeStaging.new()
      }}
   end
@@ -371,6 +372,9 @@ defmodule AgoraBroker.Room do
       AgoraBroker.CanvasWatch.blocked?(client, event) ->
         {:reply, {:error, "WATCH_READ_ONLY"}, state}
 
+      type in ~w(canvas_context_set canvas_context_get canvas_context_image canvas_context_close ide_context_set ide_context_get ide_context_image ide_context_close) ->
+        AgoraBroker.IdeContext.handle(client, Map.put(event, "request_id", valid_id(event["request_id"])), state)
+
       AgoraBroker.IdeStaging.event_type?(type) ->
         event =
           event
@@ -523,7 +527,7 @@ defmodule AgoraBroker.Room do
       is_map(event["service"]) and is_binary(event["service"]["path"]) and byte_size(event["service"]["path"])<=2048 and event["service"]["operation"] in [nil,"api","resource","upload_begin","upload_chunk","upload_finish","upload_cancel"]
     else
     if action == "manage" do
-      is_map(event["management"]) and event["management"]["action"] in ["settings_get", "settings_set", "resources_set", "disk_set", "java_dependencies", "reset"]
+      is_map(event["management"]) and event["management"]["action"] in ["settings_get", "settings_set", "resources_set", "disk_set", "lifetime_set", "java_dependencies", "reset"]
     else
       is_binary(action) and action in ["execute", "build", "notebook"] and
         is_binary(code) and byte_size(code) <= 65_536 and
@@ -857,7 +861,11 @@ defmodule AgoraBroker.Room do
     {:noreply, state}
   end
 
+  def handle_info({:expire_ide_image, pid, until, key}, state),
+    do: {:noreply, AgoraBroker.IdeContext.expire(state, pid, until, key)}
+
   def handle_info(:lease, state) do
+    AgoraBroker.IdeContext.renew(state)
     Process.send_after(self(), :lease, 30_000)
 
     case Enum.find(state.sessions, fn {_pid, client} -> not client.rtc end) do
@@ -1127,7 +1135,7 @@ defmodule AgoraBroker.Room do
   defp pending_save(_, _, _), do: nil
 
   def format_status(status),
-    do: Map.update(status, :state, %{}, &Map.drop(&1, [:sessions, :queue, :active, :runtime_tasks, :ide_staging]))
+    do: Map.update(status, :state, %{}, &Map.drop(&1, [:sessions, :queue, :active, :runtime_tasks, :ide_staging, :ide_views, :canvas_views]))
 
   defp request_error(event, code),
     do: %{
@@ -1144,6 +1152,7 @@ defmodule AgoraBroker.Room do
         client.bound == pid,
         do: send(other, {:close, :canvas_socket_closed})
 
+    state = AgoraBroker.IdeContext.drop(state, pid) |> AgoraBroker.IdeContext.drop(pid, :canvas_views)
     state = AgoraBroker.IdeStaging.client_left(pid, state)
     AgoraBroker.CanvasWatch.reconcile(%{state | sessions: Map.delete(state.sessions, pid)})
   end

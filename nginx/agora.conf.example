@@ -48,7 +48,18 @@ map "$agora_trusted_edge:$http_x_forwarded_port" $agora_public_port {
     "~^1:(?<agora_edge_port>[1-9][0-9]{0,4})$" $agora_edge_port;
 }
 
+# Aggregate request telemetry without credentials, cookies, raw URLs or query strings.
+map $uri $agora_route {
+    default web;
+    ~^/api/canvases/ canvas;
+    ~^/api/ api;
+    ~^/wss/ socket;
+    ~^/assets/ assets;
+}
+log_format agora_ops escape=json '{"source":"agora_ops","at":"$time_iso8601","method":"$request_method","route":"$agora_route","status":$status,"seconds":$request_time,"upstream":"$upstream_addr","in":$request_length,"out":$bytes_sent}';
+
 server {
+    access_log /dev/stdout agora_ops;
     server_tokens off;
     listen 443 ssl;
     # Restore client IP only from the explicitly trusted outer reverse proxy.
@@ -185,7 +196,7 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 86400s;
         proxy_send_timeout 86400s;
-        access_log off;
+        access_log /dev/stdout agora_ops;
     }
     location /wss/ { return 404; }
 

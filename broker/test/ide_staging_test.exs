@@ -3,6 +3,7 @@ defmodule AgoraBroker.IdeStagingTestBackend do
     observer = Application.fetch_env!(:agora_broker, :ide_test_observer)
     store = Application.fetch_env!(:agora_broker, :ide_test_store)
     event = input["event"]
+    if event["type"] == "ide_vm_lease", do: send(observer, {:lease, event})
 
     if event["type"] == "workspace_files" do
       op = event["operation"]
@@ -215,6 +216,19 @@ defmodule AgoraBroker.IdeStagingTest do
       {:close, _} ->
         :ok
     end
+  end
+
+  test "room renews a VM lease for the IDE and then for a staged file without any clients" do
+    id = System.unique_integer([:positive])
+    {:ok, room} = Room.ensure({8002, "canvas", id})
+    user = join_client(room, id, 1, "Alice")
+    :ok = Room.submit(room, user, %{"type" => "ide_context_set"})
+    assert_receive {:lease, %{"open" => true, "staged" => false}}, 1000
+    :ok = Room.submit(room, user, %{"type" => "ide_stage_open", "path" => "/main.py", "request_id" => "open"})
+    assert_receive {:delivered, 1, %{"type" => "ide_stage_open_result", "ok" => true}}, 1000
+    Room.leave(room, user)
+    send(room, :lease)
+    assert_receive {:lease, %{"open" => false, "staged" => true}}, 1000
   end
 
   test "single-flight concurrency lock runs VM read strictly once for simultaneous opens, and staged edits stay isolated from VM disk", %{store: store} do
