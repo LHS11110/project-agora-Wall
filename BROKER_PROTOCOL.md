@@ -41,13 +41,14 @@ RTC 연결이나 다른 사용자의 승인 없이 `canvas_ops`를 전송할 수
 빈 변경도 순번을 전달합니다. 이동만 있는 배치는 ID 목록과 방향 벡터로 공유합니다.
 
 코드 객체와 노트북 셀 실행은 이미 접속된 Canvas WebSocket에서
-`{type:"runtime_execute", action:"execute"|"build"|"notebook", object_id, language?, notebook_id?, cell_id?, code, stdin?, request_id}`로
+`{type:"runtime_execute", action:"execute"|"build"|"notebook", object_id, language?, notebook_id?, cell_id?, code, stdin?, env?, request_id}`로
 요청합니다. Phoenix는 연결의 서버 측 identity에서 `execute_groups`를 확인하고, 캔버스당 한 번에
 하나의 커널 요청만 실행하도록 별도 비동기 task로 C++ query socket에 전달합니다. 런타임 요청은
 저장 작업 Room 대기열의 활성 슬롯을 점유하지 않아 편집·채팅 요청을 막지 않습니다. C++는 최신
 settings revision, 실행 그룹 권한, 코드 객체 또는 노트북 root/cell 객체 ACL을 다시 확인하고
 VM 관리자 Unix socket에 요청합니다. 커널 결과는 `runtime_result`와 같은 request_id로 요청자에게
-돌아옵니다. 일반 코드의 출력 조각은 `runtime_output`으로 같은 요청 연결에 전달하고, 완료된 결과는
+돌아옵니다. `env`(`execute` 전용, 이름→문자열, 64개·16KiB 이하)는 코드를 감싼 환경 변수 프레임의 값이며
+Phoenix는 그대로 전달하고 C++와 VM 관리자가 검증합니다. 일반 코드의 출력 조각은 `runtime_output`으로 같은 요청 연결에 전달하고, 완료된 결과는
 `runtime_result`로 반환합니다. 실행 데이터와 결과는 다른 사용자에게 방송되지 않습니다. 브라우저가 보내는 user_id·identity·capability 값은
 제거하고 WebSocket 연결에서 검증한 identity를 사용합니다. 실행 및 사전 빌드는 최대 200초 안에
 완료되어야 하며 VM worker 자체에도 별도 실행 제한이 적용됩니다.
