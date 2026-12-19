@@ -12,7 +12,7 @@ defmodule AgoraBroker.Socket do
 
     with {id, ""} when id > 0 <- Integer.parse(params["canvas_id"] || ""),
          {port, ""} <- Integer.parse(params["ws_port"] || ""),
-         true <- scope in ["canvas", "workspace"],
+         true <- scope == "canvas",
          token when is_binary(token) and byte_size(token) in 1..16_384 <- params["token"],
          true <- Map.has_key?(Application.get_env(:agora_broker, :targets, %{}), to_string(port)) do
       client_ip = client_ip(info)

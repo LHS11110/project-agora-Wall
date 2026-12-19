@@ -736,53 +736,6 @@ defmodule AgoraBroker.RoomTest do
     send(peer, :stop)
   end
 
-  test "workspace rooms and control signals are isolated from canvas rooms", %{
-    room: canvas_room,
-    canvas: space_id
-  } do
-    {:ok, ws_room} = Room.ensure({8002, "workspace", space_id})
-    on_exit(fn ->
-      if Process.alive?(ws_room),
-        do: DynamicSupervisor.terminate_child(AgoraBroker.RoomSupervisor, ws_room)
-    end)
-
-    assert ws_room != canvas_room
-    canvas_peer = listener(canvas_room, client(false, space_id))
-    assert_receive {:frame, ^canvas_peer, %{"type" => "init_items"}}
-
-    assert {:error, "CANVAS_ROUTE_MISMATCH"} = Room.join(ws_room, self(), client(false, space_id))
-
-    base_ws = client(false, space_id)
-    ws_client = %{
-      base_ws
-      | route: Map.put(base_ws.route, "scope", "workspace"),
-        identity: Map.put(base_ws.identity, "scope", "workspace")
-    }
-
-    :ok = Room.join(ws_room, self(), ws_client)
-    assert_receive {:deliver, %{"type" => "init_items"}}
-
-    commit = %{"type" => "canvas_commit", "revision" => 1, "items" => %{}}
-    ws_peer = listener(ws_room, ws_client)
-    assert_receive {:frame, ^ws_peer, %{"type" => "init_items"}}
-
-    :ok =
-      Room.submit(ws_room, self(), %{
-        "type" => "canvas_ops",
-        "test_broadcasts" => [%{"all" => true, "event" => commit}]
-      })
-
-    assert_receive {:frame, ^ws_peer, %{"type" => "canvas_commit", "revision" => 1}}, 1000
-    refute_receive {:frame, ^canvas_peer, %{"type" => "canvas_commit"}}, 100
-
-    Room.control(space_id, %{"user_id" => 7}, "workspace")
-    assert_receive {:deliver, %{"type" => "server_reconnect", "reason" => "access_revoked"}}, 500
-    refute_receive {:frame, ^canvas_peer, %{"type" => "server_reconnect"}}, 100
-
-    send(ws_peer, :stop)
-    send(canvas_peer, :stop)
-  end
-
   test "revocation closes only the named login session, or every session but the kept one", %{
     room: room,
     canvas: canvas
