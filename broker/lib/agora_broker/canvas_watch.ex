@@ -29,6 +29,22 @@ defmodule AgoraBroker.CanvasWatch do
   defp camera?(_), do: false
   defp put(state, c), do: %{state | sessions: Map.put(state.sessions, c.pid, c)}
   defp emit_camera(pid, source), do: if(Map.get(source, :watch_camera), do: deliver(pid, %{"type" => "canvas_watch_camera", "source_id" => id(source), "camera" => source.watch_camera}))
+  # Only a fresh frame may resolve a jump. Keep at most one request per session.
+  defp resolve_locations(state, source, camera, now) do
+    source_id = id(source)
+    Enum.reduce(users(state), state, fn {pid, peer}, acc ->
+      case Map.get(peer, :location_request) do
+        {^source_id, query, deadline} ->
+          if now < deadline && !Map.get(source, :watching_id) && !Map.get(peer, :watching_id) do
+            deliver(pid, %{"type" => "canvas_watch_location", "source_id" => source_id,
+                           "query_id" => query, "cx" => camera["cx"], "cy" => camera["cy"]})
+          end
+          put(acc, Map.delete(peer, :location_request))
+        _ -> acc
+      end
+    end)
+  end
+
   def handle(client, event, state) do
     action = event["action"]
     target = Enum.find_value(users(state), fn {_, c} -> if id(c) == event["target_id"], do: c end)
@@ -41,6 +57,7 @@ defmodule AgoraBroker.CanvasWatch do
       action == "camera" and not camera?(event["camera"]) -> {:reply, {:error, "WATCH_CAMERA_INVALID"}, state}
       action == "camera" ->
         now = System.monotonic_time(:millisecond)
+        state = resolve_locations(state, client, event["camera"], now)
         if now - Map.get(client, :watch_sent_at, now - 100) < 60 do
           c = Map.put(client, :watch_camera, Map.take(event["camera"], ["cx", "cy", "width", "height", "scale"]))
           {:reply, :ok, put(state, c)}
@@ -49,10 +66,22 @@ defmodule AgoraBroker.CanvasWatch do
           for {pid, other} <- users(state), Map.get(other, :watching_id) == id(c), do: emit_camera(pid, c)
           {:reply, :ok, put(state, c)}
         end
-      action == "follow" and (is_nil(target) or target.pid == client.pid or Map.get(target, :watching_id) != nil) -> {:reply, {:error, "WATCH_TARGET_UNAVAILABLE"}, state}
+      action in ["follow", "locate"] and (is_nil(target) or target.pid == client.pid or Map.get(target, :watching_id) != nil) -> {:reply, {:error, "WATCH_TARGET_UNAVAILABLE"}, state}
+      action == "locate" ->
+        query = event["query_id"]
+        cond do
+          client.rtc or not is_nil(Map.get(client, :watching_id)) ->
+            {:reply, {:error, "WATCH_TARGET_UNAVAILABLE"}, state}
+          not is_binary(query) or byte_size(query) not in 1..64 ->
+            {:reply, {:error, "WATCH_REQUEST_INVALID"}, state}
+          true ->
+            deadline = System.monotonic_time(:millisecond) + 4000
+            deliver(target.pid, %{"type" => "canvas_watch_camera_requested"})
+            {:reply, :ok, put(state, Map.put(client, :location_request, {id(target), query, deadline}))}
+        end
       action == "follow" and followers -> {:reply, {:error, "WATCH_HAS_FOLLOWERS"}, state}
       action == "follow" ->
-        c = client |> Map.put(:watching_id, id(target)) |> Map.put(:watch_kind, "manual") |> Map.put(:watch_end_reason, nil)
+        c = client |> Map.delete(:location_request) |> Map.put(:watching_id, id(target)) |> Map.put(:watch_kind, "manual") |> Map.put(:watch_end_reason, nil)
         state = sync(put(state, c));emit_camera(client.pid, target)
         deliver(target.pid, %{"type" => "canvas_watch_camera_requested"})
         {:reply, :ok, state}
