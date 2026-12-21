@@ -513,8 +513,12 @@ defmodule AgoraBroker.Room do
     if event["action"] == "manage" and get_in(event, ["management", "action"]) == "settings_get" do
       identity["is_admin"] == true or (identity["groups"] || []) != []
     else
-      manage = event["action"] == "manage" or (event["action"] == "notebook" and event["operation"] == "prepare")
-      Policy.can_execute?(identity) and (not manage or identity["is_admin"] == true or (identity["write_groups"] || []) != [])
+      if event["action"] == "manage" and get_in(event, ["management", "action"]) == "gpu" do
+        Policy.can_execute?(identity)
+      else
+        manage = event["action"] == "manage" or (event["action"] == "notebook" and event["operation"] == "prepare")
+        Policy.can_execute?(identity) and (not manage or identity["is_admin"] == true or (identity["write_groups"] || []) != [])
+      end
     end
   end
   end
@@ -527,7 +531,7 @@ defmodule AgoraBroker.Room do
       is_map(event["service"]) and is_binary(event["service"]["path"]) and byte_size(event["service"]["path"])<=2048 and event["service"]["operation"] in [nil,"api","resource","upload_begin","upload_chunk","upload_finish","upload_cancel"]
     else
     if action == "manage" do
-      is_map(event["management"]) and event["management"]["action"] in ["settings_get", "settings_set", "resources_set", "disk_set", "lifetime_set", "java_dependencies", "reset"]
+      is_map(event["management"]) and event["management"]["action"] in ["settings_get", "settings_set", "resources_set", "backend_set", "disk_set", "lifetime_set", "java_dependencies", "reset", "gpu"]
     else
       is_binary(action) and action in ["execute", "build", "notebook"] and
         is_binary(code) and byte_size(code) <= 65_536 and

@@ -211,9 +211,24 @@ defmodule AgoraBroker.RoomTest do
     assert_receive {:deliver, %{"type" => "init_items"}}
     assert {:error, "RUNTIME_EXECUTION_DENIED"} = Room.submit(room, self(), %{"type" => "runtime_execute", "action" => "manage", "management" => %{"action" => "disk_set", "sizeGiB" => 8, "revision" => 0}})
     assert {:error, "RUNTIME_EXECUTION_DENIED"} = Room.submit(room, self(), %{"type" => "runtime_execute", "action" => "manage", "management" => %{"action" => "lifetime_set", "lifetime" => %{}, "revision" => 0}})
+    assert {:error, "RUNTIME_EXECUTION_DENIED"} = Room.submit(room, self(), %{"type" => "runtime_execute", "action" => "manage", "management" => %{"action" => "backend_set", "backend" => "qemu", "revision" => 0}})
+    assert {:error, "RUNTIME_EXECUTION_DENIED"} = Room.submit(room, self(), %{"type" => "runtime_execute", "action" => "manage", "management" => %{"action" => "gpu", "request" => %{"operation" => "status"}}})
     :ok = Room.submit(room, self(), %{"type" => "runtime_execute", "action" => "manage", "management" => %{"action" => "settings_get"}})
     assert_receive {:query, input}
     assert input["event"]["management"]["action"] == "settings_get"
+    exec_peer = spawn(fn -> Process.sleep(1000) end)
+    :ok = Room.join(room, exec_peer, %{base | identity: Map.put(base.identity, "execute_groups", ["group"])})
+    assert_receive {:deliver, %{"type" => "init_items"}}
+    assert {:error, "RUNTIME_EXECUTION_DENIED"} = Room.submit(room, exec_peer, %{"type" => "runtime_execute", "action" => "manage", "management" => %{"action" => "backend_set", "backend" => "qemu", "revision" => 0}})
+    :ok = Room.submit(room, exec_peer, %{"type" => "runtime_execute", "action" => "manage", "management" => %{"action" => "gpu", "request" => %{"operation" => "status"}}})
+    assert_receive {:query, gpu_input}
+    assert gpu_input["event"]["management"]["action"] == "gpu"
+    writer_peer = spawn(fn -> Process.sleep(1000) end)
+    :ok = Room.join(room, writer_peer, %{base | identity: Map.merge(base.identity, %{"execute_groups" => ["group"], "write_groups" => ["group"]})})
+    assert_receive {:deliver, %{"type" => "init_items"}}
+    :ok = Room.submit(room, writer_peer, %{"type" => "runtime_execute", "action" => "manage", "management" => %{"action" => "backend_set", "backend" => "qemu", "revision" => 0}})
+    assert_receive {:query, backend_input}
+    assert backend_input["event"]["management"]["action"] == "backend_set"
   end
 
   test "individually valid code and stdin fit the shared runtime envelope", %{room: room, canvas: canvas} do
